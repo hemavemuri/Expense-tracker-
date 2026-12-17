@@ -1,44 +1,29 @@
-  const persistAuth = (userObj, tokenStr, remember = false) => {
-    try {
-      if (remember) {
-        if (userObj) localStorage.setItem("user", JSON.stringify(userObj));
-        if (tokenStr) localStorage.setItem("token", tokenStr);
-        sessionStorage.removeItem("user");
-        sessionStorage.removeItem("token");
-      } else {
-        if (userObj) sessionStorage.setItem("user", JSON.stringify(userObj));
-        if (tokenStr) sessionStorage.setItem("token", tokenStr);
-        localStorage.removeItem("user");
-        localStorage.removeItem("token");
-      }
-      setUser(userObj || null);
-      setToken(tokenStr || null);
-    } catch (err) {
-      console.error("persistAuth error:", err);
-    }
-  };
-
-
-  // transaction helpers
-  const addTransaction = (newTransaction) =>
-    setTransactions((p) => [newTransaction, ...p]);
-  const editTransaction = (id, updatedTransaction) =>
-    setTransactions((p) =>
-      p.map((t) => (t.id === id ? { ...updatedTransaction, id } : t)),
-    );
-  const deleteTransaction = (id) =>
-    setTransactions((p) => p.filter((t) => t.id !== id));
-  const refreshTransactions = () =>
-    setTransactions(getTransactionsFromStorage());
-
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="flex flex-col items-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
-          <p className="mt-4 text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+import {useCallback,useEffect,useMemo,useState} from "react";
+import {Wallet,LayoutDashboard,ArrowDownLeft,ArrowUpRight,ReceiptText,Plus,Search,LogOut,Pencil,Trash2,X,Menu,TrendingUp} from "lucide-react";
+const API=(import.meta.env.VITE_API_URL||"http://localhost:4000").replace(/\/$/,"");
+const CATS={income:["Salary","Freelance","Business","Investment","Gift","Other"],expense:["Food","Transport","Shopping","Bills","Housing","Health","Entertainment","Education","Other"]};
+const fresh=()=>({description:"",amount:"",category:"Food",type:"expense",date:new Date().toISOString().slice(0,10)});
+const money=n=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:0}).format(Number(n||0));
+function Transactions({items,edit,remove}){if(!items.length)return <div className="empty"><div className="empty-icon"><ReceiptText/></div><b>No transactions yet</b><p>Your activity will appear here after you add a transaction.</p></div>;return <div>{items.map(t=><div className="tx" key={t._id}><div className={"tx-icon "+t.type}>{t.type==="income"?<ArrowDownLeft/>:<ArrowUpRight/>}</div><div className="tx-info"><b>{t.description}</b><small>{t.category} · {new Date(t.date).toLocaleDateString("en-IN")}</small></div><b className={t.type==="income"?"green":"orange"}>{t.type==="income"?"+":"−"}{money(t.amount)}</b><div className="tx-actions"><button onClick={()=>edit(t)} title="Edit"><Pencil size={15}/></button><button onClick={()=>remove(t._id)} title="Delete"><Trash2 size={15}/></button></div></div>)}</div>}
+export default function App(){
+ const [token,setToken]=useState(()=>localStorage.getItem("et_token"));const [user,setUser]=useState(()=>{try{return JSON.parse(localStorage.getItem("et_user")||"null")}catch{return null}});
+ const [mode,setMode]=useState("login"),[auth,setAuth]=useState({name:"",email:"",password:""}),[authError,setAuthError]=useState(""),[busy,setBusy]=useState(false);
+ const [items,setItems]=useState([]),[page,setPage]=useState("overview"),[search,setSearch]=useState(""),[filter,setFilter]=useState("all"),[modal,setModal]=useState(false),[editing,setEditing]=useState(null),[form,setForm]=useState(fresh),[notice,setNotice]=useState(""),[mobile,setMobile]=useState(false);
+ const call=useCallback(async(path,opts={})=>{const r=await fetch(API+path,{...opts,headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{}),...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.message||"Request failed");return d},[token]);
+ const load=useCallback(async()=>{if(token){const d=await call("/api/transactions");setItems(d.transactions||[])}},[token,call]);
+ useEffect(()=>{if(token)load().catch(()=>signOut())},[token,load]);
+ function signOut(){localStorage.removeItem("et_token");localStorage.removeItem("et_user");setToken(null);setUser(null);setItems([])}
+ async function authSubmit(e){e.preventDefault();setBusy(true);setAuthError("");try{const d=await call("/api/auth/"+(mode==="login"?"login":"register"),{method:"POST",body:JSON.stringify(auth)});localStorage.setItem("et_token",d.token);localStorage.setItem("et_user",JSON.stringify(d.user));setToken(d.token);setUser(d.user)}catch(err){setAuthError(err.message)}finally{setBusy(false)}}
+ const totals=useMemo(()=>items.reduce((a,t)=>(a[t.type]+=Number(t.amount),a),{income:0,expense:0}),[items]);
+ const categories=useMemo(()=>{const m={};items.filter(t=>t.type==="expense").forEach(t=>m[t.category]=(m[t.category]||0)+Number(t.amount));return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,5)},[items]);
+ const shown=useMemo(()=>items.filter(t=>(page!=="income"&&page!=="expenses"||t.type===(page==="income"?"income":"expense"))&&(filter==="all"||t.type===filter)&&(!search||[t.description,t.category].join(" ").toLowerCase().includes(search.toLowerCase()))),[items,page,filter,search]);
+ function openNew(type="expense"){setEditing(null);setForm({...fresh(),type,category:CATS[type][0]});setModal(true)}
+ function openEdit(t){setEditing(t._id);setForm({description:t.description,amount:String(t.amount),category:t.category,type:t.type,date:new Date(t.date).toISOString().slice(0,10)});setModal(true)}
+ async function save(e){e.preventDefault();setBusy(true);try{await call(editing?"/api/transactions/"+editing:"/api/transactions",{method:editing?"PUT":"POST",body:JSON.stringify({...form,amount:Number(form.amount),date:new Date(form.date+"T12:00:00").toISOString()})});await load();setModal(false);setNotice(editing?"Transaction updated.":"Transaction added.")}catch(err){setNotice(err.message)}finally{setBusy(false)}}
+ async function remove(id){if(!confirm("Delete this transaction?"))return;try{await call("/api/transactions/"+id,{method:"DELETE"});await load();setNotice("Transaction deleted.")}catch(e){setNotice(e.message)}}
+ if(!token)return <div className="auth"><section className="auth-art"><div className="brand"><span className="brand-icon"><Wallet/></span> pennywise</div><div><small>YOUR MONEY, IN FOCUS</small><h1>Make every<br/>rupee <i>count.</i></h1><p>A clearer view of your spending. A calmer way to manage your money.</p></div><footer>Spend with intention. &nbsp; Save with confidence.</footer><div className="orb"/></section><section className="auth-side"><div className="auth-box"><div className="brand mobile-brand"><span className="brand-icon"><Wallet/></span> pennywise</div><small>{mode==="login"?"WELCOME BACK":"GET STARTED"}</small><h2>{mode==="login"?"Good to see you.":"Create your account."}</h2><p className="sub">{mode==="login"?"Sign in to pick up where you left off.":"A few details and you're ready to go."}</p><form onSubmit={authSubmit} className="form">{mode==="signup"&&<label>Your name<input required value={auth.name} onChange={e=>setAuth({...auth,name:e.target.value})} placeholder="Your name"/></label>}<label>Email address<input required type="email" value={auth.email} onChange={e=>setAuth({...auth,email:e.target.value})} placeholder="you@example.com"/></label><label>Password<input required minLength={mode==="signup"?8:1} type="password" value={auth.password} onChange={e=>setAuth({...auth,password:e.target.value})} placeholder={mode==="signup"?"At least 8 characters":"Your password"}/></label>{authError&&<p className="error">{authError}</p>}<button className="primary wide" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"} →</button></form><p className="switch">{mode==="login"?"New to Pennywise?":"Already have an account?"} <button onClick={()=>{setMode(mode==="login"?"signup":"login");setAuthError("")}}>{mode==="login"?"Create an account":"Sign in"}</button></p><p className="secure">Your financial data is private and protected.</p></div></section></div>;
+ const nav=[["overview","Overview",LayoutDashboard],["income","Income",ArrowDownLeft],["expenses","Expenses",ArrowUpRight],["transactions","Transactions",ReceiptText]];
+ return <div className="shell"><aside className={"sidebar "+(mobile?"open":"")}><div className="brand"><span className="brand-icon"><Wallet/></span> pennywise</div><small className="nav-label">WORKSPACE</small>{nav.map(([id,label,Icon])=><button key={id} className={"nav "+(page===id?"active":"")} onClick={()=>{setPage(id);setFilter("all");setMobile(false)}}><Icon size={18}/>{label}</button>)}<div className="side-bottom"><div className="tip"><b>✦ Small steps add up.</b><p>Build better habits by keeping an eye on your spending.</p></div><button className="nav" onClick={signOut}><LogOut size={18}/> Sign out</button></div></aside><main className="main"><header><button className="hamb" onClick={()=>setMobile(!mobile)}><Menu/></button><span>Workspace　/　<b>{page[0].toUpperCase()+page.slice(1)}</b></span><div className="profile"><span>{(user?.name||"U")[0].toUpperCase()}</span><div><b>{user?.name||"Account"}</b><small>Personal account</small></div></div></header><div className="content"><div className="heading"><div><small>FINANCIAL SNAPSHOT</small><h1>{page==="overview"?"Your overview":page[0].toUpperCase()+page.slice(1)}</h1><p>{page==="overview"?"Here's what's happening with your money.":"Review and manage your money activity."}</p></div><button className="primary" onClick={()=>openNew(page==="income"?"income":"expense")}><Plus size={17}/> Add {page==="income"?"income":"transaction"}</button></div>{notice&&<div className="notice">{notice}<button onClick={()=>setNotice("")}>×</button></div>}
+ {page==="overview"?<><div className="stats"><article className="balance"><span>Total balance</span><h2>{money(totals.income-totals.expense)}</h2><p>Income minus expenses</p><small><TrendingUp size={13}/> {items.length} transactions recorded</small></article><article><span>Total income</span><h2>{money(totals.income)}</h2><p className="green">Money coming in</p></article><article><span>Total expenses</span><h2>{money(totals.expense)}</h2><p className="orange">Money going out</p></article></div><div className="columns"><section className="panel"><div className="panel-head"><div><b>Spending by category</b><p>Where your money goes</p></div></div>{categories.length?categories.map(([name,value],i)=><div className="cat" key={name}><div><span>{name}</span><b>{money(value)}</b></div><div className="track"><i style={{width:(value/categories[0][1]*100)+"%"}}/></div></div>):<p className="empty-text">Add an expense to see your spending breakdown.</p>}</section><section className="panel"><div className="panel-head"><div><b>Recent activity</b><p>Your latest transactions</p></div><button className="link" onClick={()=>setPage("transactions")}>View all →</button></div><Transactions items={items.slice(0,5)} edit={openEdit} remove={remove}/></section></div></>:<section className="panel"><div className="panel-head"><div><b>{page==="income"?"Income history":page==="expenses"?"Expense history":"Transaction history"}</b><p>{shown.length} records</p></div><div className="tools"><div className="search"><Search size={15}/><input placeholder="Search transactions" value={search} onChange={e=>setSearch(e.target.value)}/></div>{page==="transactions"&&<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All types</option><option value="income">Income</option><option value="expense">Expenses</option></select>}</div></div><Transactions items={shown} edit={openEdit} remove={remove}/></section>}<footer className="foot">Pennywise · Take control of your finances, one transaction at a time.</footer></div></main>
+ {modal&&<div className="backdrop"><section className="modal"><div className="modal-head"><div><small>{editing?"UPDATE RECORD":"NEW RECORD"}</small><h2>{editing?"Edit transaction":"Add a transaction"}</h2></div><button className="close" onClick={()=>setModal(false)}><X/></button></div><form onSubmit={save} className="form"><div className="toggle"><button type="button" className={form.type==="expense"?"chosen":" "} onClick={()=>setForm({...form,type:"expense",category:CATS.expense[0]})}>Expense</button><button type="button" className={form.type==="income"?"chosen":" "} onClick={()=>setForm({...form,type:"income",category:CATS.income[0]})}>Income</button></div><label>Description<input required maxLength={100} value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="What was this for?"/></label><div className="two"><label>Amount (₹)<input required type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="0.00"/></label><label>Date<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div><label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{CATS[form.type].map(c=><option key={c}>{c}</option>)}</select></label><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setModal(false)}>Cancel</button><button className="primary" disabled={busy}>{busy?"Saving…":editing?"Save changes":"Add transaction"}</button></div></form></section></div>}</div>
+}
