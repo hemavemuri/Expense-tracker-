@@ -1,3 +1,4 @@
+import "express-async-errors";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -9,10 +10,11 @@ import Transaction from "./models/Transaction.js";
 
 const app = express();
 app.set("trust proxy", 1);
-app.use(cors({ origin: (process.env.CLIENT_URL || "http://localhost:5173").split(",").map((s) => s.trim()), credentials: true }));
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173").split(",").map((s) => s.trim());
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
 app.get("/", (_req, res) => res.json({ name: "Expense Tracker API", status: "ok" }));
-app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+app.get("/api/health", (_req, res) => res.json({ status: "ok", database: mongoose.connection.readyState === 1 ? "connected" : "disconnected" }));
 app.use("/api/auth", authRoutes);
 app.use("/api/transactions", transactionRoutes);
 app.get("/api/dashboard/summary", auth, async (req, res) => {
@@ -23,7 +25,12 @@ app.get("/api/dashboard/summary", auth, async (req, res) => {
   transactions.filter((t) => t.type === "expense").forEach((t) => { byCategory[t.category] = (byCategory[t.category] || 0) + t.amount; });
   res.json({ income, expenses, balance: income - expenses, count: transactions.length, byCategory });
 });
-app.use((err, _req, res, _next) => { console.error(err); res.status(500).json({ message: "Something went wrong. Please try again." }); });
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  if (err.code === 11000) return res.status(409).json({ message: "An account with this email already exists." });
+  if (err.name === "ValidationError" || err.name === "CastError") return res.status(400).json({ message: "Please check the submitted details." });
+  res.status(500).json({ message: "Something went wrong. Please try again." });
+});
 
 const port = process.env.PORT || 4000;
 if (!process.env.MONGODB_URI || !process.env.JWT_SECRET) {
